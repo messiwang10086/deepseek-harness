@@ -211,7 +211,7 @@ const SERVICE_ROLES: ServiceRole[] = [
     pkg: 'storage-domain',
     title: 'Domain data facility',
     mode: 'core',
-    consumers: ['workspace', 'message-feedback'],
+    consumers: ['workspace', 'message-feedback', 'task-board'],
     note: 'Waits for every configured backend, then publishes the domain form as one lifecycle-bound service for typed durable state.',
   },
   {
@@ -220,6 +220,13 @@ const SERVICE_ROLES: ServiceRole[] = [
     title: 'Lifecycle-bound message feedback',
     mode: 'core',
     note: 'Owns local per-assistant-message feedback, lifecycle and target validation, per-item compare-and-set, and the Host unary Remote contract without entering Session history or telemetry.',
+  },
+  {
+    key: 'taskBoard',
+    pkg: 'task-board',
+    title: 'Durable task board',
+    mode: 'core',
+    note: 'Owns work cards over the domain facility: column vocabulary, per-card revision compare-and-set, and the one automatic move an idle agent causes, without holding an agent or entering Session history.',
   },
   {
     key: 'workspaceRegistry',

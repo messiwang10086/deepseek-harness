@@ -1737,6 +1737,43 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
+    key: 'taskBoard',
+    summary: 'Durable task board.',
+    description: 'Durable task board. Reads are synchronous from the domain\'s authoritative memory; writes serialize on one chain so two concurrent moves cannot interleave into a duplicated `order`.',
+    methods: [
+      {
+        signature: '@Remote(\'list\') list(): Promise<TaskBoardSnapshot>',
+        description: 'The whole board, pre-sorted.',
+        parameters: [],
+        returns: 'every card in render order.',
+      },
+      {
+        signature: '@Remote(\'create\') create(request: CreateTaskRequest): Promise<CreateTaskResult>',
+        description: 'Create one card at the end of its column.',
+        parameters: [{ name: 'request', description: 'title, optional detail, opening column, and session link.' }],
+        returns: 'the committed card, or an explicit business failure.',
+      },
+      {
+        signature: '@Remote(\'edit\') edit(request: EditTaskRequest): Promise<EditTaskResult>',
+        description: 'Change one card\'s title, detail, or session link.',
+        parameters: [{ name: 'request', description: 'target, observed revision, and the fields to change.' }],
+        returns: 'the committed card, or an explicit business failure.',
+      },
+      {
+        signature: '@Remote(\'move\') move(request: MoveTaskRequest): Promise<MoveTaskResult>',
+        description: 'Move one card to a column and position.',
+        parameters: [{ name: 'request', description: 'target, observed revision, destination column, and anchor.' }],
+        returns: 'the committed card, or an explicit business failure.',
+      },
+      {
+        signature: '@Remote(\'remove\') remove(request: DeleteTaskRequest): Promise<DeleteTaskResult>',
+        description: 'Remove one card. The linked session is untouched — the board owns the card, never the conversation.\n\nAbsence is successful regardless of the supplied revision: the caller\'s intent is "this card is gone", and a retry after a delivered delete must not read as a failure.',
+        parameters: [{ name: 'request', description: 'target and observed revision.' }],
+        returns: 'the stable absent postcondition, or a revision conflict.',
+      },
+    ],
+  },
+  {
     key: 'terminals',
     summary: 'In-process registry for replaceable PTY backends and exact-Agent sessions.',
     description: 'In-process registry for replaceable PTY backends and exact-Agent sessions.',
@@ -2510,6 +2547,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [],
   },
   {
+    name: 'taskBoard/changed',
+    mode: 'emit',
+    signature: '\'taskBoard/changed\'(change: TaskBoardChange): void',
+    summary: 'One board mutation committed durably.',
+    description: 'One board mutation committed durably. Emitted after the write reaches the medium, so a listener that reads the board sees the same value the payload carries. Listener failures are contained and cannot veto the mutation that already committed.\n\nThis is the only thing that keeps an open board current: every mutation — a human\'s and the automatic one an ending agent run causes alike — emits it, so a browser never polls and never has to guess that a card moved beneath it.',
+    parameters: [{ name: 'change', description: 'the post-mutation card, or the removed card\'s id.' }],
+  },
+  {
     name: 'tools/change',
     mode: 'emit',
     signature: '\'tools/change\'(): void',
@@ -2914,12 +2959,32 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface CreateSessionOptions {\n    readonly seed?: readonly SessionEvent[];\n    readonly meta?: {\n        readonly cwd?: string;\n        readonly parentSession?: SessionId;\n        readonly createdAt?: number;\n        readonly seedLength?: number;\n        readonly origin?: \'subagent\';\n        readonly delegationDepth?: number;\n        readonly agentPreset?: string;\n    };\n}',
   },
   {
+    name: 'CreateTaskRequest',
+    declaration: 'export interface CreateTaskRequest {\n    readonly title: string;\n    readonly detail?: string;\n    readonly status?: TaskStatus;\n    readonly sessionId?: string;\n}',
+  },
+  {
+    name: 'CreateTaskResult',
+    declaration: 'export type CreateTaskResult = TaskBoardSuccess<TaskCard> | TaskBoardRejected<TaskInvalidTitle | TaskInvalidDetail | TaskInvalidStatus>;',
+  },
+  {
     name: 'CredentialInfo',
     declaration: 'export interface CredentialInfo {\n    configured: boolean;\n    source?: string;\n    writable: boolean;\n}',
   },
   {
     name: 'CredentialRef',
     declaration: 'export type CredentialRef = Branded<\'CredentialRef\'>;',
+  },
+  {
+    name: 'DeleteTaskRequest',
+    declaration: 'export interface DeleteTaskRequest {\n    readonly id: TaskId;\n    readonly revision: number;\n}',
+  },
+  {
+    name: 'DeleteTaskResult',
+    declaration: 'export type DeleteTaskResult = TaskBoardSuccess<DeleteTaskValue> | TaskBoardRejected<TaskRevisionConflict>;',
+  },
+  {
+    name: 'DeleteTaskValue',
+    declaration: 'export interface DeleteTaskValue {\n    readonly absent: true;\n}',
   },
   {
     name: 'DiffCallView',
@@ -3024,6 +3089,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'EditGoalRequest',
     declaration: 'export interface EditGoalRequest {\n    readonly objective?: string;\n    readonly maxGoalRounds?: number;\n}',
+  },
+  {
+    name: 'EditTaskRequest',
+    declaration: 'export interface EditTaskRequest {\n    readonly id: TaskId;\n    readonly revision: number;\n    readonly title?: string;\n    readonly detail?: string;\n    readonly sessionId?: string;\n}',
+  },
+  {
+    name: 'EditTaskResult',
+    declaration: 'export type EditTaskResult = TaskBoardSuccess<TaskCard> | TaskBoardRejected<TaskNotFound | TaskRevisionConflict | TaskInvalidTitle | TaskInvalidDetail | TaskEmptyEdit>;',
   },
   {
     name: 'EpochHeader',
@@ -3464,6 +3537,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ModelModalityMap',
     declaration: 'export interface ModelModalityMap {\n    text: \'text\';\n    image: \'image\';\n}',
+  },
+  {
+    name: 'MoveTaskRequest',
+    declaration: 'export interface MoveTaskRequest {\n    readonly id: TaskId;\n    readonly revision: number;\n    readonly status: TaskStatus;\n    readonly beforeId?: TaskId;\n}',
+  },
+  {
+    name: 'MoveTaskResult',
+    declaration: 'export type MoveTaskResult = TaskBoardSuccess<TaskCard> | TaskBoardRejected<TaskNotFound | TaskRevisionConflict | TaskInvalidStatus>;',
   },
   {
     name: 'ObjectJsonSchema',
@@ -4240,6 +4321,66 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'TableValueOf',
     declaration: 'export type TableValueOf<S extends DomainSpec, N extends keyof S[\'tables\']> = S[\'tables\'][N] extends DomainTableSpec<string, infer V> ? V : never;',
+  },
+  {
+    name: 'TaskBoardChange',
+    declaration: 'export type TaskBoardChange = {\n    readonly kind: \'upsert\';\n    readonly card: TaskCard;\n} | {\n    readonly kind: \'remove\';\n    readonly id: string;\n};',
+  },
+  {
+    name: 'TaskBoardFailure',
+    declaration: 'export type TaskBoardFailure = TaskNotFound | TaskRevisionConflict | TaskInvalidTitle | TaskInvalidDetail | TaskInvalidStatus | TaskEmptyEdit;',
+  },
+  {
+    name: 'TaskBoardRejected',
+    declaration: 'export interface TaskBoardRejected<E extends TaskBoardFailure> {\n    readonly ok: false;\n    readonly error: E;\n}',
+  },
+  {
+    name: 'TaskBoardSnapshot',
+    declaration: 'export interface TaskBoardSnapshot {\n    readonly cards: readonly TaskCard[];\n}',
+  },
+  {
+    name: 'TaskBoardSuccess',
+    declaration: 'export interface TaskBoardSuccess<T> {\n    readonly ok: true;\n    readonly value: T;\n}',
+  },
+  {
+    name: 'TaskCard',
+    declaration: 'export interface TaskCard {\n    readonly id: TaskId;\n    readonly title: string;\n    readonly detail?: string;\n    readonly status: TaskStatus;\n    readonly sessionId?: string;\n    readonly order: number;\n    readonly lastOutcome?: TaskRunOutcome;\n    readonly createdAt: number;\n    readonly updatedAt: number;\n    readonly revision: number;\n}',
+  },
+  {
+    name: 'TaskEmptyEdit',
+    declaration: 'export interface TaskEmptyEdit {\n    readonly code: \'empty-edit\';\n}',
+  },
+  {
+    name: 'TaskId',
+    declaration: 'export type TaskId = Branded<\'TaskId\'>;',
+  },
+  {
+    name: 'TaskInvalidDetail',
+    declaration: 'export interface TaskInvalidDetail {\n    readonly code: \'invalid-detail\';\n    readonly maxLength: number;\n}',
+  },
+  {
+    name: 'TaskInvalidStatus',
+    declaration: 'export interface TaskInvalidStatus {\n    readonly code: \'invalid-status\';\n    readonly status: string;\n}',
+  },
+  {
+    name: 'TaskInvalidTitle',
+    declaration: 'export interface TaskInvalidTitle {\n    readonly code: \'invalid-title\';\n    readonly maxLength: number;\n}',
+  },
+  {
+    name: 'TaskNotFound',
+    declaration: 'export interface TaskNotFound {\n    readonly code: \'task-not-found\';\n    readonly id: TaskId;\n}',
+  },
+  {
+    name: 'TaskRevisionConflict',
+    declaration: 'export interface TaskRevisionConflict {\n    readonly code: \'revision-conflict\';\n    readonly current: TaskCard;\n}',
+  },
+  {
+    name: 'TaskRunOutcome',
+    declaration: 'export type TaskRunOutcome = \'completed\' | \'cancelled\' | \'failed\';',
+  },
+  {
+    name: 'TaskStatus',
+    declaration: 'export type TaskStatus = \'backlog\' | \'todo\' | \'running\' | \'review\' | \'done\';',
   },
   {
     name: 'TerminalBackend',

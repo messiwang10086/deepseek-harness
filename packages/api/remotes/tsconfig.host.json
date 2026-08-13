@@ -44,6 +44,9 @@
       "path": "../../settings/settings"
     },
     {
+      "path": "../../board/task-board"
+    },
+    {
       "path": "../../runtime-diagnostics/invariants"
     },
     {

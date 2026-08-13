@@ -66,6 +66,13 @@
       config:
         maxNoteBytes: 8192
 
+    # The task board's durable half: cards, columns, and the automatic move an
+    # ending agent run causes. It observes `agent/status` and never holds an
+    # agent, so removing this row removes the board's state and its Remote
+    # together while leaving every session untouched.
+    - id: task-board
+      name: '@deepseek-ai/dsh-task-board'
+
     # Browser Session export: `/export` command plus the shared download dialog.
     - id: session-log-download
       name: '@deepseek-ai/dsh-session-log-export'
@@ -245,6 +252,13 @@
     # assistant-message action strip, over the messageFeedback Remote.
     - id: ui-message-feedback
       name: '@deepseek-ai/dsh-client-ui-message-feedback'
+
+    # Task board surface: the full-surface board in the frame-wide overlay
+    # layer plus its sidebar-foot trigger. Additive — the conversation stays
+    # mounted underneath — so removing this row removes the board's UI and
+    # leaves the durable cards addressable through the `taskBoard` Remote.
+    - id: ui-task-board
+      name: '@deepseek-ai/dsh-client-ui-task-board'
 
     # Model selection: the /model popupSelect + composer seat over session.models.
     - id: ui-model-selection

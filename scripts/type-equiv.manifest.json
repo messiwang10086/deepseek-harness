@@ -1924,6 +1924,126 @@
       "doc": "docs/subsystems/feedback.md",
       "symbol": "MessageFeedbackDeleteResult",
       "source": "packages/feedback/message-feedback/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/task-board.md",
+      "symbol": "TaskId",
+      "source": "packages/board/task-board/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/task-board.md",
+      "symbol": "TaskStatus",
+      "source": "packages/board/task-board/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/task-board.md",
+      "symbol": "TaskRunOutcome",
+      "source": "packages/board/task-board/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/task-board.md",
+      "symbol": "TaskCard",
+      "source": "packages/board/task-board/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/task-board.md",
+      "symbol": "CreateTaskRequest",
+      "source": "packages/board/task-board/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/task-board.md",
+      "symbol": "EditTaskRequest",
+      "source": "packages/board/task-board/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/task-board.md",
+      "symbol": "MoveTaskRequest",
+      "source": "packages/board/task-board/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/task-board.md",
+      "symbol": "DeleteTaskRequest",
+      "source": "packages/board/task-board/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/task-board.md",
+      "symbol": "TaskBoardSnapshot",
+      "source": "packages/board/task-board/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/task-board.md",
+      "symbol": "TaskBoardChange",
+      "source": "packages/board/task-board/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/task-board.md",
+      "symbol": "TaskNotFound",
+      "source": "packages/board/task-board/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/task-board.md",
+      "symbol": "TaskRevisionConflict",
+      "source": "packages/board/task-board/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/task-board.md",
+      "symbol": "TaskInvalidTitle",
+      "source": "packages/board/task-board/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/task-board.md",
+      "symbol": "TaskInvalidDetail",
+      "source": "packages/board/task-board/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/task-board.md",
+      "symbol": "TaskInvalidStatus",
+      "source": "packages/board/task-board/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/task-board.md",
+      "symbol": "TaskEmptyEdit",
+      "source": "packages/board/task-board/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/task-board.md",
+      "symbol": "TaskBoardFailure",
+      "source": "packages/board/task-board/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/task-board.md",
+      "symbol": "TaskBoardSuccess",
+      "source": "packages/board/task-board/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/task-board.md",
+      "symbol": "TaskBoardRejected",
+      "source": "packages/board/task-board/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/task-board.md",
+      "symbol": "CreateTaskResult",
+      "source": "packages/board/task-board/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/task-board.md",
+      "symbol": "EditTaskResult",
+      "source": "packages/board/task-board/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/task-board.md",
+      "symbol": "MoveTaskResult",
+      "source": "packages/board/task-board/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/task-board.md",
+      "symbol": "DeleteTaskValue",
+      "source": "packages/board/task-board/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/task-board.md",
+      "symbol": "DeleteTaskResult",
+      "source": "packages/board/task-board/src/types.ts"
     }
   ]
 }

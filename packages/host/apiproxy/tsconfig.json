@@ -90,6 +90,9 @@
       "path": "../../workspace/workspace"
     },
     {
+      "path": "../../board/task-board"
+    },
+    {
       "path": "../directory-picker"
     },
     {
