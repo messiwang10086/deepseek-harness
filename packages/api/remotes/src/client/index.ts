@@ -98,6 +98,9 @@ export type {
   EditTaskResult,
   MoveTaskRequest,
   MoveTaskResult,
+  RunTaskRequest,
+  RunTaskResult,
+  TaskAlreadyRunning,
   TaskBoardChange,
   TaskBoardFailure,
   TaskBoardRejected,
@@ -112,7 +115,11 @@ export type {
   TaskNotFound,
   TaskRevisionConflict,
   TaskRunOutcome,
+  TaskRunUnavailable,
   TaskStatus,
+  TaskTypeInfo,
+  TaskTypeSnapshot,
+  TaskUnknownType,
 } from '@deepseek-ai/dsh-task-board/types'
 // The JSON vocabulary those payloads are built from, re-exported for the same
 // reason: a Client contribution names what it sends without importing a Host

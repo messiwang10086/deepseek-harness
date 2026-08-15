@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/subsystems/task-board.md
-task-board.md: eaf9f58def94ddb475cb9f2e27b818637675dadf
-task-board.zh.md: 3ea92a29bce07d7ea58ed4ad654635aaa503672a
+task-board.md: 34d39119b406af6184247bb48d42903403cf2770
+task-board.zh.md: ecf014113b64f21b4ee3b1bdfee1c7b81f6c06f9

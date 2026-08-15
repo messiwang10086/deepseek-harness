@@ -43,7 +43,7 @@ Every business rejection is **returned** as `{ ok: false, error }` with a stable
 
 Every card carries a positive `revision` that each durable mutation increments, and every mutation must echo the revision the caller observed. Revisions start at 1 because zero would be indistinguishable from an absent field in a compare-and-set check.
 
-`remove` is the deliberate exception: an absent card is **successful** regardless of the supplied revision, because the caller's intent is "this card is gone" and a retry after a delivered delete must not read as a failure.
+`delete` is the deliberate exception: an absent card is **successful** regardless of the supplied revision, because the caller's intent is "this card is gone" and a retry after a delivered delete must not read as a failure. The verb is `delete` rather than `remove` because the browser's Remote namespace service owns a `remove()` of its own, and a colliding wire name is refused at mount.
 
 ## Ordering
 

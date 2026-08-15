@@ -7,7 +7,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
-import type { TaskCard, TaskId } from '@deepseek-ai/dsh-api-remotes/client'
+import type { TaskCard, TaskId, TaskTypeInfo } from '@deepseek-ai/dsh-api-remotes/client'
 import { TaskBoardView, type TaskBoardViewProps } from '../src/client/TaskBoardView.tsx'
 import type { TaskBoardActionResult, TaskBoardView as ViewState } from '../src/client/controller.ts'
 import { zh } from '../src/client/locales.ts'
@@ -37,12 +37,14 @@ interface World {
   readonly moves: unknown[]
   readonly creates: unknown[]
   readonly removes: unknown[]
+  readonly runs: unknown[]
   readonly opened: string[]
   readonly closed: () => number
 }
 
 function world(options: {
   cards?: readonly TaskCard[]
+  types?: readonly TaskTypeInfo[]
   open?: boolean
   error?: string | null
   result?: TaskBoardActionResult
@@ -50,11 +52,13 @@ function world(options: {
   const state: ViewState = {
     status: 'ready',
     cards: options.cards ?? [],
+    types: options.types ?? [],
     error: options.error ?? null,
   }
   const moves: unknown[] = []
   const creates: unknown[] = []
   const removes: unknown[] = []
+  const runs: unknown[] = []
   const opened: string[] = []
   let closes = 0
   const result = options.result ?? { ok: true }
@@ -63,9 +67,11 @@ function world(options: {
     subscribe: () => () => {},
     ensure: () => Promise.resolve(result),
     refresh: () => Promise.resolve(result),
+    listTypes: () => Promise.resolve(result),
     create: (request: unknown) => { creates.push(request); return Promise.resolve(result) },
     edit: () => Promise.resolve(result),
     move: (request: unknown) => { moves.push(request); return Promise.resolve(result) },
+    run: (request: unknown) => { runs.push(request); return Promise.resolve(result) },
     remove: (request: unknown) => { removes.push(request); return Promise.resolve(result) },
     applyChange: () => {},
     dispose: () => {},
@@ -74,6 +80,7 @@ function world(options: {
     moves,
     creates,
     removes,
+    runs,
     opened,
     closed: () => closes,
     props: {
@@ -102,6 +109,7 @@ function transfer(cardId: string): { dataTransfer: unknown } {
       types: [CARD_MIME],
       getData: () => cardId,
       setData: () => {},
+      setDragImage: () => {},
       effectAllowed: 'move',
     },
   }
@@ -168,30 +176,94 @@ describe('TaskBoardView cards', () => {
   })
 })
 
-describe('TaskBoardView compose', () => {
-  it('creates a card from the composer on Enter', () => {
-    const scene = world()
-    render(<TaskBoardView {...scene.props} />)
-    const input = screen.getByLabelText(zh['compose.placeholder'])
-    fireEvent.change(input, { target: { value: 'New work' } })
-    fireEvent.keyDown(input, { key: 'Enter' })
-    expect(scene.creates).toEqual([{ title: 'New work' }])
+describe('TaskBoardView aligned card', () => {
+  it('leads a card with its short id, like a board identifier', () => {
+    render(<TaskBoardView {...world({ cards: [card()] }).props} />)
+    expect(screen.getByText('c-1')).toBeDefined()
   })
 
-  it('creates a card from the button', () => {
+  it('shows the run outcome on an automatically-settled card', () => {
+    render(<TaskBoardView {...world({
+      cards: [card({ lastOutcome: 'completed' })],
+    }).props} />)
+    expect(screen.getByText(zh['card.outcome.completed'])).toBeDefined()
+  })
+
+  it('omits the outcome chip on a card that has never settled', () => {
+    render(<TaskBoardView {...world({ cards: [card()] }).props} />)
+    expect(screen.queryByText(zh['card.outcome.completed'])).toBeNull()
+  })
+})
+
+describe('TaskBoardView run and task type', () => {
+  it('runs a card at its observed revision', () => {
+    const scene = world({ cards: [card({ revision: 3 })] })
+    render(<TaskBoardView {...scene.props} />)
+    fireEvent.click(screen.getByLabelText(zh['card.run']))
+    expect(scene.runs).toEqual([{ id: 'c-1', revision: 3 }])
+  })
+
+  it('shows a running state instead of a run button for a running card', () => {
+    render(<TaskBoardView {...world({ cards: [card({ status: 'running' })] }).props} />)
+    expect(screen.getByText(zh['card.running'])).toBeDefined()
+    expect(screen.queryByLabelText(zh['card.run'])).toBeNull()
+  })
+
+  it('shows the card task type label', () => {
+    render(<TaskBoardView {...world({
+      cards: [card({ type: 'research' })],
+      types: [{ id: 'research', label: '研究', description: '' }],
+    }).props} />)
+    expect(screen.getByText('研究')).toBeDefined()
+  })
+
+  it('creates a card with the chosen task type', () => {
+    const scene = world({
+      types: [
+        { id: 'generic', label: '通用', description: '' },
+        { id: 'research', label: '研究', description: '' },
+      ],
+    })
+    render(<TaskBoardView {...scene.props} />)
+    fireEvent.click(within(column(zh['column.backlog'])).getByLabelText(zh['column.add']))
+    const select = screen.getByLabelText(zh['compose.type'])
+    fireEvent.change(select, { target: { value: 'research' } })
+    const input = screen.getByLabelText(zh['compose.placeholder'])
+    fireEvent.change(input, { target: { value: 'Investigate' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(scene.creates).toEqual([{ title: 'Investigate', status: 'backlog', type: 'research' }])
+  })
+})
+
+describe('TaskBoardView compose', () => {
+  /** Open one column's inline composer and return its input. */
+  function openComposer(columnName: string): HTMLInputElement {
+    fireEvent.click(within(column(columnName)).getByLabelText(zh['column.add']))
+    return screen.getByLabelText(zh['compose.placeholder']) as HTMLInputElement
+  }
+
+  it('creates a card in the column whose + was clicked, on Enter', () => {
     const scene = world()
     render(<TaskBoardView {...scene.props} />)
-    fireEvent.change(screen.getByLabelText(zh['compose.placeholder']), {
-      target: { value: 'Button work' },
-    })
+    const input = openComposer(zh['column.backlog'])
+    fireEvent.change(input, { target: { value: 'New work' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(scene.creates).toEqual([{ title: 'New work', status: 'backlog' }])
+  })
+
+  it('creates a card in another column from the button', () => {
+    const scene = world()
+    render(<TaskBoardView {...scene.props} />)
+    const input = openComposer(zh['column.running'])
+    fireEvent.change(input, { target: { value: 'Button work' } })
     fireEvent.click(screen.getByText(zh['compose.add']))
-    expect(scene.creates).toEqual([{ title: 'Button work' }])
+    expect(scene.creates).toEqual([{ title: 'Button work', status: 'running' }])
   })
 
   it('refuses to create from whitespace alone', () => {
     const scene = world()
     render(<TaskBoardView {...scene.props} />)
-    const input = screen.getByLabelText(zh['compose.placeholder'])
+    const input = openComposer(zh['column.backlog'])
     fireEvent.change(input, { target: { value: '   ' } })
     fireEvent.keyDown(input, { key: 'Enter' })
     expect(scene.creates).toEqual([])
@@ -200,19 +272,29 @@ describe('TaskBoardView compose', () => {
   it('ignores keys other than Enter', () => {
     const scene = world()
     render(<TaskBoardView {...scene.props} />)
-    const input = screen.getByLabelText(zh['compose.placeholder'])
+    const input = openComposer(zh['column.backlog'])
     fireEvent.change(input, { target: { value: 'x' } })
     fireEvent.keyDown(input, { key: 'a' })
     expect(scene.creates).toEqual([])
   })
 
-  it('clears the composer after a create', () => {
+  it('closes the composer after a create', () => {
     const scene = world()
     render(<TaskBoardView {...scene.props} />)
-    const input = screen.getByLabelText(zh['compose.placeholder']) as HTMLInputElement
+    const input = openComposer(zh['column.backlog'])
     fireEvent.change(input, { target: { value: 'New work' } })
     fireEvent.keyDown(input, { key: 'Enter' })
-    expect(input.value).toBe('')
+    expect(screen.queryByLabelText(zh['compose.placeholder'])).toBeNull()
+  })
+
+  it('closes the composer on Escape without creating', () => {
+    const scene = world()
+    render(<TaskBoardView {...scene.props} />)
+    const input = openComposer(zh['column.backlog'])
+    fireEvent.change(input, { target: { value: 'Abandoned' } })
+    fireEvent.keyDown(input, { key: 'Escape' })
+    expect(screen.queryByLabelText(zh['compose.placeholder'])).toBeNull()
+    expect(scene.creates).toEqual([])
   })
 })
 

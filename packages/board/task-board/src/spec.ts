@@ -45,6 +45,7 @@ export const taskCardRecord = z.object({
   }),
   detail: z.string().optional(),
   status: taskStatusSchema,
+  type: z.string().min(1).optional(),
   sessionId: z.string().min(1).optional(),
   order: z.number().int(),
   lastOutcome: taskRunOutcomeSchema.optional(),

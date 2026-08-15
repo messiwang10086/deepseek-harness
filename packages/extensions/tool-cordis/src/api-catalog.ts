@@ -1748,9 +1748,15 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'every card in render order.',
       },
       {
+        signature: '@Remote(\'types\') types(): Promise<TaskTypeSnapshot>',
+        description: 'The registered task kinds, for the client\'s type picker.',
+        parameters: [],
+        returns: 'every kind\'s displayable facts.',
+      },
+      {
         signature: '@Remote(\'create\') create(request: CreateTaskRequest): Promise<CreateTaskResult>',
         description: 'Create one card at the end of its column.',
-        parameters: [{ name: 'request', description: 'title, optional detail, opening column, and session link.' }],
+        parameters: [{ name: 'request', description: 'title, optional detail, opening column, task kind, and session link.' }],
         returns: 'the committed card, or an explicit business failure.',
       },
       {
@@ -1766,10 +1772,41 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the committed card, or an explicit business failure.',
       },
       {
-        signature: '@Remote(\'remove\') remove(request: DeleteTaskRequest): Promise<DeleteTaskResult>',
+        signature: '@Remote(\'run\') run(request: RunTaskRequest): Promise<RunTaskResult>',
+        description: 'Run one card: create an agent for the card\'s task kind, link the card to that session, move it to `running`, then deliver the kind\'s prompt. The existing `agent/status` transition lands it in `review` when the run ends, so a run is the whole "create → execute → settle" composition the board used to defer.\n\nThe card is committed BEFORE the first prompt so the agent\'s idle announcement (which enqueues a settle behind this operation) always sees the already-linked card rather than racing the write.',
+        parameters: [{ name: 'request', description: 'target and observed revision.' }],
+        returns: 'the committed card, or an explicit business failure.',
+      },
+      {
+        signature: '@Remote(\'delete\') delete(request: DeleteTaskRequest): Promise<DeleteTaskResult>',
         description: 'Remove one card. The linked session is untouched — the board owns the card, never the conversation.\n\nAbsence is successful regardless of the supplied revision: the caller\'s intent is "this card is gone", and a retry after a delivered delete must not read as a failure.',
         parameters: [{ name: 'request', description: 'target and observed revision.' }],
         returns: 'the stable absent postcondition, or a revision conflict.',
+      },
+    ],
+  },
+  {
+    key: 'taskTypes',
+    summary: 'Named registry of task kinds.',
+    description: 'Named registry of task kinds. Duplicate ids throw at registration rather than silently shadowing: a board card names one exact kind, and a silent replacement would change what "run this card" means behind every window.',
+    methods: [
+      {
+        signature: 'register(type: TaskType): void',
+        description: 'Register one task kind.',
+        parameters: [{ name: 'type', description: 'the kind; its id must not already be registered.' }],
+        throws: ['if a kind with the same id is already registered.'],
+      },
+      {
+        signature: 'resolve(id: string): TaskType | undefined',
+        description: 'Look up one registered kind.',
+        parameters: [{ name: 'id', description: 'the kind id to resolve.' }],
+        returns: 'the registered kind, or undefined when no plugin registered it.',
+      },
+      {
+        signature: 'list(): readonly TaskTypeInfo[]',
+        description: 'The displayable facts of every registered kind, for the client picker.',
+        parameters: [],
+        returns: 'every kind\'s id, label, and description.',
       },
     ],
   },
@@ -2960,7 +2997,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'CreateTaskRequest',
-    declaration: 'export interface CreateTaskRequest {\n    readonly title: string;\n    readonly detail?: string;\n    readonly status?: TaskStatus;\n    readonly sessionId?: string;\n}',
+    declaration: 'export interface CreateTaskRequest {\n    readonly title: string;\n    readonly detail?: string;\n    readonly status?: TaskStatus;\n    readonly type?: string;\n    readonly sessionId?: string;\n}',
   },
   {
     name: 'CreateTaskResult',
@@ -3735,6 +3772,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface RunnerFailureRule {\n    allowedExitCodes?: readonly number[];\n    fatalSignatures: readonly string[];\n    informationalLines?: readonly string[];\n}',
   },
   {
+    name: 'RunTaskRequest',
+    declaration: 'export interface RunTaskRequest {\n    readonly id: TaskId;\n    readonly revision: number;\n}',
+  },
+  {
+    name: 'RunTaskResult',
+    declaration: 'export type RunTaskResult = TaskBoardSuccess<TaskCard> | TaskBoardRejected<TaskNotFound | TaskRevisionConflict | TaskUnknownType | TaskAlreadyRunning | TaskRunUnavailable>;',
+  },
+  {
     name: 'SandboxEnforcement',
     declaration: 'export type SandboxEnforcement = \'full\' | \'partial\';',
   },
@@ -4323,12 +4368,16 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type TableValueOf<S extends DomainSpec, N extends keyof S[\'tables\']> = S[\'tables\'][N] extends DomainTableSpec<string, infer V> ? V : never;',
   },
   {
+    name: 'TaskAlreadyRunning',
+    declaration: 'export interface TaskAlreadyRunning {\n    readonly code: \'already-running\';\n}',
+  },
+  {
     name: 'TaskBoardChange',
     declaration: 'export type TaskBoardChange = {\n    readonly kind: \'upsert\';\n    readonly card: TaskCard;\n} | {\n    readonly kind: \'remove\';\n    readonly id: string;\n};',
   },
   {
     name: 'TaskBoardFailure',
-    declaration: 'export type TaskBoardFailure = TaskNotFound | TaskRevisionConflict | TaskInvalidTitle | TaskInvalidDetail | TaskInvalidStatus | TaskEmptyEdit;',
+    declaration: 'export type TaskBoardFailure = TaskNotFound | TaskRevisionConflict | TaskInvalidTitle | TaskInvalidDetail | TaskInvalidStatus | TaskEmptyEdit | TaskUnknownType | TaskAlreadyRunning | TaskRunUnavailable;',
   },
   {
     name: 'TaskBoardRejected',
@@ -4344,7 +4393,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'TaskCard',
-    declaration: 'export interface TaskCard {\n    readonly id: TaskId;\n    readonly title: string;\n    readonly detail?: string;\n    readonly status: TaskStatus;\n    readonly sessionId?: string;\n    readonly order: number;\n    readonly lastOutcome?: TaskRunOutcome;\n    readonly createdAt: number;\n    readonly updatedAt: number;\n    readonly revision: number;\n}',
+    declaration: 'export interface TaskCard {\n    readonly id: TaskId;\n    readonly title: string;\n    readonly detail?: string;\n    readonly status: TaskStatus;\n    readonly type?: string;\n    readonly sessionId?: string;\n    readonly order: number;\n    readonly lastOutcome?: TaskRunOutcome;\n    readonly createdAt: number;\n    readonly updatedAt: number;\n    readonly revision: number;\n}',
   },
   {
     name: 'TaskEmptyEdit',
@@ -4379,8 +4428,28 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type TaskRunOutcome = \'completed\' | \'cancelled\' | \'failed\';',
   },
   {
+    name: 'TaskRunUnavailable',
+    declaration: 'export interface TaskRunUnavailable {\n    readonly code: \'run-unavailable\';\n    readonly reason: string;\n}',
+  },
+  {
     name: 'TaskStatus',
     declaration: 'export type TaskStatus = \'backlog\' | \'todo\' | \'running\' | \'review\' | \'done\';',
+  },
+  {
+    name: 'TaskType',
+    declaration: 'export interface TaskType extends TaskTypeInfo {\n    buildPrompt(request: TaskTypeRunRequest): string;\n    readonly agentOptions?: AgentOptions;\n    readonly meta?: {\n        readonly cwd?: string;\n        readonly agentPreset?: string;\n    };\n    readonly setup?: AgentSetup;\n}',
+  },
+  {
+    name: 'TaskTypeRunRequest',
+    declaration: 'export interface TaskTypeRunRequest {\n    readonly title: string;\n    readonly detail?: string;\n}',
+  },
+  {
+    name: 'TaskTypeSnapshot',
+    declaration: 'export interface TaskTypeSnapshot {\n    readonly types: readonly TaskTypeInfo[];\n}',
+  },
+  {
+    name: 'TaskUnknownType',
+    declaration: 'export interface TaskUnknownType {\n    readonly code: \'unknown-type\';\n    readonly type: string;\n}',
   },
   {
     name: 'TerminalBackend',

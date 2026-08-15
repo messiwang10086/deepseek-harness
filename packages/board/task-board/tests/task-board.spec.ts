@@ -6,6 +6,7 @@ import { Context } from '@deepseek-ai/cordis'
 import Storage from '@deepseek-ai/dsh-storage'
 import * as StorageDomain from '@deepseek-ai/dsh-storage-domain'
 import * as StorageJson from '@deepseek-ai/dsh-storage-json'
+import TaskTypeRegistry, { TaskTypeId } from '@deepseek-ai/dsh-task-type'
 import TaskBoardService, {
   MAX_DETAIL_LENGTH,
   MAX_TITLE_LENGTH,
@@ -14,12 +15,41 @@ import TaskBoardService, {
   type TaskCard,
 } from '../src/index.ts'
 
+/** One prompt the board's `run` delivered to a freshly created agent. */
+interface RunDelivery {
+  readonly sessionId: string
+  readonly text: string
+  readonly agentOptions: unknown
+  readonly meta: unknown
+}
+
 interface Harness {
   readonly ctx: Context
   readonly board: TaskBoardService
   readonly root: string
   readonly changes: TaskBoardChange[]
+  readonly deliveries: RunDelivery[]
   dispose(): Promise<void>
+}
+
+/** A fake agent registry: `create` resolves a stub whose `send` records the prompt. */
+function fakeAgents(deliveries: RunDelivery[]): unknown {
+  return {
+    create: async (options: { sessionId: unknown; agentOptions: unknown; meta: unknown }) => {
+      const agent = {
+        send: (message: { content: readonly { type: string; text?: string }[] }) => {
+          const text = message.content.find(block => block.type === 'text')?.text ?? ''
+          deliveries.push({
+            sessionId: String(options.sessionId),
+            text,
+            agentOptions: options.agentOptions,
+            meta: options.meta,
+          })
+        },
+      }
+      return { agent, dispose: async () => {} }
+    },
+  }
 }
 
 /** Compose the board over the real storage hub/domain/JSON backend. */
@@ -27,10 +57,16 @@ async function setup(): Promise<Harness> {
   const root = await mkdtemp(join(tmpdir(), 'dsh-task-board-test-'))
   const ctx = new Context()
   const changes: TaskBoardChange[] = []
+  const deliveries: RunDelivery[] = []
   try {
     await ctx.plugin(Storage)
     await ctx.plugin(StorageJson, { root })
     await ctx.plugin(StorageDomain, { backend: 'json' })
+    await ctx.plugin(TaskTypeRegistry)
+    ctx.provide('agents', fakeAgents(deliveries))
+    ctx.provide('agentDefaultModel', {
+      currentSelection: () => ({ provider: 'test-provider', model: 'test-model' }),
+    })
     await ctx.plugin(TaskBoardService)
   } catch (error) {
     await ctx.fiber.dispose()
@@ -43,6 +79,7 @@ async function setup(): Promise<Harness> {
     board: ctx.taskBoard,
     root,
     changes,
+    deliveries,
     async dispose() {
       await ctx.fiber.dispose()
       await rm(root, { recursive: true, force: true })
@@ -233,20 +270,20 @@ describe('task board', () => {
   describe('remove', () => {
     it('deletes a card at its observed revision', async () => {
       const card = value(await harness.board.create({ title: 'First' }))
-      expect(await harness.board.remove({ id: card.id, revision: 1 }))
+      expect(await harness.board.delete({ id: card.id, revision: 1 }))
         .toEqual({ ok: true, value: { absent: true } })
       expect((await harness.board.list()).cards).toEqual([])
     })
 
     it('treats an absent card as already removed, whatever the revision', async () => {
-      expect(await harness.board.remove({ id: TaskId('ghost'), revision: 99 }))
+      expect(await harness.board.delete({ id: TaskId('ghost'), revision: 99 }))
         .toEqual({ ok: true, value: { absent: true } })
     })
 
     it('refuses a stale revision', async () => {
       const card = value(await harness.board.create({ title: 'First' }))
       value(await harness.board.move({ id: card.id, revision: 1, status: 'todo' }))
-      expect(await harness.board.remove({ id: card.id, revision: 1 }))
+      expect(await harness.board.delete({ id: card.id, revision: 1 }))
         .toMatchObject({ ok: false, error: { code: 'revision-conflict' } })
     })
   })
@@ -255,7 +292,7 @@ describe('task board', () => {
     it('emits one upsert per accepted mutation and one remove per deletion', async () => {
       const card = value(await harness.board.create({ title: 'First' }))
       value(await harness.board.move({ id: card.id, revision: 1, status: 'todo' }))
-      await harness.board.remove({ id: card.id, revision: 2 })
+      await harness.board.delete({ id: card.id, revision: 2 })
 
       expect(harness.changes.map(change => change.kind)).toEqual(['upsert', 'upsert', 'remove'])
       const [created] = harness.changes
@@ -284,6 +321,11 @@ describe('task board', () => {
       await ctx.plugin(Storage)
       await ctx.plugin(StorageJson, { root: harness.root })
       await ctx.plugin(StorageDomain, { backend: 'json' })
+      await ctx.plugin(TaskTypeRegistry)
+      ctx.provide('agents', fakeAgents([]))
+      ctx.provide('agentDefaultModel', {
+        currentSelection: () => ({ provider: 'test-provider', model: 'test-model' }),
+      })
       await ctx.plugin(TaskBoardService)
       try {
         const reopened = (await ctx.taskBoard.list()).cards
@@ -343,7 +385,7 @@ describe('boundary paths', () => {
       status: 'idle',
     })
     // Drain the settle, then edit the settled card.
-    await harness.board.remove({ id: TaskId('never'), revision: 1 })
+    await harness.board.delete({ id: TaskId('never'), revision: 1 })
     const settled = (await harness.board.list()).cards
       .find(entry => entry.id === card.id)
     expect(settled?.lastOutcome).toBe('completed')
@@ -454,5 +496,85 @@ describe('boundary paths', () => {
       id: card.id, revision: 1, title: 'Still working',
     }))
     expect(after.title).toBe('Still working')
+  })
+})
+
+describe('Remote wire names', () => {
+  let harness: Harness
+
+  beforeEach(async () => { harness = await setup() })
+  afterEach(async () => { await harness.dispose() })
+
+  it('exposes no method whose name the browser namespace service reserves', () => {
+    // The browser mounts each Remote namespace as a Service that owns
+    // `remove`, `has`, `empty`, and `install*` for its own bookkeeping, and
+    // refuses a business method colliding with one at mount time — which fails
+    // the WHOLE api-remotes plugin, not just this namespace. A wire name is
+    // therefore not free: the deletion verb is `delete`.
+    const reserved = new Set([
+      'remove', 'has', 'empty', 'installDirect', 'installScoped', 'ctx', 'name',
+      'namespace', 'methods', 'invokeRemote',
+    ])
+    const own = Object.getOwnPropertyNames(TaskBoardService.prototype)
+      .filter(name => name !== 'constructor')
+    expect(own).toContain('delete')
+    expect(own.filter(name => reserved.has(name))).toEqual([])
+  })
+})
+
+describe('task types and run', () => {
+  let harness: Harness
+
+  beforeEach(async () => { harness = await setup() })
+  afterEach(async () => { await harness.dispose() })
+
+  it('lists the registered task kinds', async () => {
+    const { types } = await harness.board.types()
+    expect(types.map(type => String(type.id))).toContain('generic')
+  })
+
+  it('stores the chosen kind on a card, defaulting to generic', async () => {
+    const typed = value(await harness.board.create({
+      title: 'Research', type: TaskTypeId('research'),
+    }))
+    expect(typed.type).toBe('research')
+    const generic = value(await harness.board.create({ title: 'Plain' }))
+    expect(generic.type).toBe('generic')
+  })
+
+  it('runs a card: creates an agent, delivers the prompt, and links the session', async () => {
+    harness.ctx.taskTypes.register({
+      id: TaskTypeId('research'),
+      label: '研究',
+      description: '调研',
+      buildPrompt: ({ title }) => `RESEARCH:${title}`,
+    })
+    const card = value(await harness.board.create({ title: 'Topic', type: TaskTypeId('research') }))
+    const runCard = value(await harness.board.run({ id: card.id, revision: card.revision }))
+
+    expect(runCard.status).toBe('running')
+    expect(runCard.type).toBe('research')
+    expect(runCard.sessionId).toBeDefined()
+    expect(harness.deliveries).toMatchObject([{
+      sessionId: runCard.sessionId,
+      text: 'RESEARCH:Topic',
+      // A kind with no options falls back to the deployment default model and
+      // a process working directory, so the persona's prompt variables resolve.
+      agentOptions: { provider: 'test-provider', model: 'test-model' },
+      meta: { cwd: process.cwd() },
+    }])
+  })
+
+  it('refuses to run a kind no plugin provides', async () => {
+    const card = value(await harness.board.create({ title: 'Orphan', type: TaskTypeId('missing') }))
+    expect(await harness.board.run({ id: card.id, revision: card.revision }))
+      .toEqual({ ok: false, error: { code: 'unknown-type', type: 'missing' } })
+  })
+
+  it('refuses to run a card that is already running', async () => {
+    const card = value(await harness.board.create({ title: 'First' }))
+    value(await harness.board.run({ id: card.id, revision: card.revision }))
+    expect(await harness.board.run({ id: card.id, revision: card.revision + 1 }))
+      .toEqual({ ok: false, error: { code: 'already-running' } })
   })
 })

@@ -21,7 +21,19 @@
       "path": "../../core/agent"
     },
     {
+      "path": "../../core/agent-default-model"
+    },
+    {
+      "path": "../../core/session"
+    },
+    {
+      "path": "../../llm/llm"
+    },
+    {
       "path": "../../storage/storage-domain"
+    },
+    {
+      "path": "../task-type"
     },
     {
       "path": "../../typert/protocol"

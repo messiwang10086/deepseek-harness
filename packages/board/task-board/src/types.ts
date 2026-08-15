@@ -45,6 +45,14 @@ export interface TaskCard {
   /** Current column. */
   readonly status: TaskStatus
   /**
+   * The task kind this card runs as — which registered task-type plugin turns
+   * it into work. A plain id string rather than a cross-package brand, the
+   * same way `sessionId` names a session without importing its brand: the
+   * board's payload vocabulary stays self-contained, and the registry resolves
+   * the id at run time. Absent on a card written before task types existed.
+   */
+  readonly type?: string
+  /**
    * The session this card's work lives in. A card is linked to an EXISTING
    * session — this package never creates one — so absence means "not yet
    * assigned to any conversation", which is what keeps `backlog` honest.
@@ -104,6 +112,23 @@ export interface TaskEmptyEdit {
   readonly code: 'empty-edit'
 }
 
+/** The card's task kind has no registered task-type plugin. */
+export interface TaskUnknownType {
+  readonly code: 'unknown-type'
+  readonly type: string
+}
+
+/** The card is already being run; re-running would orphan the live agent. */
+export interface TaskAlreadyRunning {
+  readonly code: 'already-running'
+}
+
+/** A run could not start — no agent factory, or prompt delivery failed. */
+export interface TaskRunUnavailable {
+  readonly code: 'run-unavailable'
+  readonly reason: string
+}
+
 /** Failures shared by the public board operations. */
 export type TaskBoardFailure =
   | TaskNotFound
@@ -112,6 +137,9 @@ export type TaskBoardFailure =
   | TaskInvalidDetail
   | TaskInvalidStatus
   | TaskEmptyEdit
+  | TaskUnknownType
+  | TaskAlreadyRunning
+  | TaskRunUnavailable
 
 /** Successful public operation result. */
 export interface TaskBoardSuccess<T> {
@@ -142,6 +170,11 @@ export type MoveTaskResult =
   | TaskBoardSuccess<TaskCard>
   | TaskBoardRejected<TaskNotFound | TaskRevisionConflict | TaskInvalidStatus>
 
+/** Result returned by `run`. */
+export type RunTaskResult =
+  | TaskBoardSuccess<TaskCard>
+  | TaskBoardRejected<TaskNotFound | TaskRevisionConflict | TaskUnknownType | TaskAlreadyRunning | TaskRunUnavailable>
+
 /** Idempotent deletion acknowledgement. */
 export interface DeleteTaskValue {
   /** Stable postcondition shared by the first deletion and every retry. */
@@ -159,6 +192,8 @@ export interface CreateTaskRequest {
   readonly detail?: string
   /** Column the card opens in; defaults to `backlog`. */
   readonly status?: TaskStatus
+  /** Task kind; defaults to the built-in generic type. */
+  readonly type?: string
   /** Existing session to link on creation. */
   readonly sessionId?: string
 }
@@ -185,6 +220,12 @@ export interface MoveTaskRequest {
   readonly beforeId?: TaskId
 }
 
+/** Run one card: create an agent for its task kind and deliver the prompt. */
+export interface RunTaskRequest {
+  readonly id: TaskId
+  readonly revision: number
+}
+
 /** Delete one card. */
 export interface DeleteTaskRequest {
   readonly id: TaskId
@@ -195,6 +236,21 @@ export interface DeleteTaskRequest {
 export interface TaskBoardSnapshot {
   /** Every card, pre-sorted by column then `order`. */
   readonly cards: readonly TaskCard[]
+}
+
+/** One task kind's displayable facts, as carried by the `types` Remote. */
+export interface TaskTypeInfo {
+  readonly id: string
+  /** Short human label, shown in the picker and on the card. */
+  readonly label: string
+  /** One line describing what an agent run of this type does. */
+  readonly description: string
+}
+
+/** The registered task kinds, for the client's type picker. */
+export interface TaskTypeSnapshot {
+  /** Every registered kind's displayable facts. */
+  readonly types: readonly TaskTypeInfo[]
 }
 
 /**

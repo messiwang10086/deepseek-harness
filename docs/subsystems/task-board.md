@@ -261,7 +261,7 @@ type DeleteTaskResult =
 
 Every card carries a positive `revision` that each durable mutation increments, and every mutation echoes the revision its caller observed. Revisions start at 1 because zero would be indistinguishable from an absent field in a compare-and-set check.
 
-`remove` is the deliberate exception: an absent card is **successful** regardless of the supplied revision, because the caller's intent is "this card is gone" and a retry after a delivered delete must not read as a failure.
+`delete` is the deliberate exception: an absent card is **successful** regardless of the supplied revision, because the caller's intent is "this card is gone" and a retry after a delivered delete must not read as a failure. The verb is `delete` rather than `remove` because the browser's Remote namespace service owns a `remove()` of its own for unmounting a method, and a colliding wire name is refused at mount — which fails the whole api-remotes plugin, not just this namespace.
 
 ## The automatic transition
 
@@ -323,8 +323,14 @@ Durable task board. Reads are synchronous from the domain's authoritative memory
 @Remote('list') list(): Promise<TaskBoardSnapshot>
 
 /**
+ * The registered task kinds, for the client's type picker.
+ * @returns every kind's displayable facts.
+ */
+@Remote('types') types(): Promise<TaskTypeSnapshot>
+
+/**
  * Create one card at the end of its column.
- * @param request - title, optional detail, opening column, and session link.
+ * @param request - title, optional detail, opening column, task kind, and session link.
  * @returns the committed card, or an explicit business failure.
  */
 @Remote('create') create(request: CreateTaskRequest): Promise<CreateTaskResult>
@@ -344,6 +350,21 @@ Durable task board. Reads are synchronous from the domain's authoritative memory
 @Remote('move') move(request: MoveTaskRequest): Promise<MoveTaskResult>
 
 /**
+ * Run one card: create an agent for the card's task kind, link the card to
+ * that session, move it to `running`, then deliver the kind's prompt. The
+ * existing `agent/status` transition lands it in `review` when the run ends,
+ * so a run is the whole "create → execute → settle" composition the board
+ * used to defer.
+ *
+ * The card is committed BEFORE the first prompt so the agent's idle
+ * announcement (which enqueues a settle behind this operation) always sees
+ * the already-linked card rather than racing the write.
+ * @param request - target and observed revision.
+ * @returns the committed card, or an explicit business failure.
+ */
+@Remote('run') run(request: RunTaskRequest): Promise<RunTaskResult>
+
+/**
  * Remove one card. The linked session is untouched — the board owns the
  * card, never the conversation.
  *
@@ -353,10 +374,40 @@ Durable task board. Reads are synchronous from the domain's authoritative memory
  * @param request - target and observed revision.
  * @returns the stable absent postcondition, or a revision conflict.
  */
-@Remote('remove') remove(request: DeleteTaskRequest): Promise<DeleteTaskResult>
+@Remote('delete') delete(request: DeleteTaskRequest): Promise<DeleteTaskResult>
 ```
 
-Source: [`packages/board/task-board/src/index.ts:137`](../../packages/board/task-board/src/index.ts)
+Source: [`packages/board/task-board/src/index.ts:143`](../../packages/board/task-board/src/index.ts)
+
+<a id="ctxtasktypes--tasktyperegistry"></a>
+
+### `ctx.taskTypes` — `TaskTypeRegistry`
+
+Named registry of task kinds. Duplicate ids throw at registration rather than silently shadowing: a board card names one exact kind, and a silent replacement would change what "run this card" means behind every window.
+
+```ts cordis-catalog
+/**
+ * Register one task kind.
+ * @param type - the kind; its id must not already be registered.
+ * @throws if a kind with the same id is already registered.
+ */
+register(type: TaskType): void
+
+/**
+ * Look up one registered kind.
+ * @param id - the kind id to resolve.
+ * @returns the registered kind, or undefined when no plugin registered it.
+ */
+resolve(id: string): TaskType | undefined
+
+/**
+ * The displayable facts of every registered kind, for the client picker.
+ * @returns every kind's id, label, and description.
+ */
+list(): readonly TaskTypeInfo[]
+```
+
+Source: [`packages/board/task-type/src/index.ts:64`](../../packages/board/task-type/src/index.ts)
 
 <a id="taskboard-events"></a>
 
@@ -387,5 +438,5 @@ This is the only thing that keeps an open board current: every mutation — a hu
 'taskBoard/changed'(change: TaskBoardChange): void
 ```
 
-Source: [`packages/board/task-board/src/types.ts:228`](../../packages/board/task-board/src/types.ts)
+Source: [`packages/board/task-board/src/types.ts:284`](../../packages/board/task-board/src/types.ts)
 <!-- END GENERATED cordis-surface -->

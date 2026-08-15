@@ -22,12 +22,16 @@ import type {
   EditTaskResult,
   MoveTaskRequest,
   MoveTaskResult,
+  RunTaskRequest,
+  RunTaskResult,
   TaskBoardChange,
   TaskBoardFailure,
   TaskBoardSnapshot,
   TaskCard,
   TaskId,
   TaskStatus,
+  TaskTypeInfo,
+  TaskTypeSnapshot,
 } from '@deepseek-ai/dsh-api-remotes/client'
 
 /**
@@ -44,10 +48,12 @@ import type {
  */
 export interface TaskBoardRemote {
   list: () => Promise<RemoteResult<TaskBoardSnapshot>>
+  types: () => Promise<RemoteResult<TaskTypeSnapshot>>
   create: (request: CreateTaskRequest) => Promise<RemoteResult<CreateTaskResult>>
   edit: (request: EditTaskRequest) => Promise<RemoteResult<EditTaskResult>>
   move: (request: MoveTaskRequest) => Promise<RemoteResult<MoveTaskResult>>
-  remove: (request: DeleteTaskRequest) => Promise<RemoteResult<DeleteTaskResult>>
+  run: (request: RunTaskRequest) => Promise<RemoteResult<RunTaskResult>>
+  delete: (request: DeleteTaskRequest) => Promise<RemoteResult<DeleteTaskResult>>
 }
 
 /** Load state of the one list read that seeds the board. */
@@ -58,6 +64,8 @@ export interface TaskBoardView {
   status: TaskBoardStatus
   /** Every card in board order (column, then position). */
   cards: readonly TaskCard[]
+  /** The registered task kinds the type picker offers. */
+  types: readonly TaskTypeInfo[]
   /** Reason the last load failed, cleared by the next successful load. */
   error: string | null
 }
@@ -73,10 +81,12 @@ export const BOARD_COLUMNS: readonly TaskStatus[] = [
 ]
 
 const NO_CARDS: readonly TaskCard[] = Object.freeze([])
+const NO_TYPES: readonly TaskTypeInfo[] = Object.freeze([])
 
 const INITIAL_VIEW: TaskBoardView = Object.freeze({
   status: 'cold',
   cards: NO_CARDS,
+  types: NO_TYPES,
   error: null,
 })
 
@@ -96,6 +106,9 @@ function describe(failure: TaskBoardFailure): string {
     case 'invalid-detail': return `the detail must be at most ${failure.maxLength} characters`
     case 'invalid-status': return `unknown column '${failure.status}'`
     case 'empty-edit': return 'that edit changes nothing'
+    case 'unknown-type': return `no plugin provides the task type '${failure.type}'`
+    case 'already-running': return 'that card is already running'
+    case 'run-unavailable': return `the run could not start: ${failure.reason}`
     /* v8 ignore next -- closed business failure union */
     default: return 'the board refused that change'
   }
@@ -133,6 +146,7 @@ export class TaskBoardController implements HostObservable<TaskBoardView> {
   private view = INITIAL_VIEW
   private readonly listeners = new Set<() => void>()
   private loadPromise: Promise<TaskBoardActionResult> | null = null
+  private typesLoaded = false
   private disposed = false
 
   /**
@@ -167,13 +181,14 @@ export class TaskBoardController implements HostObservable<TaskBoardView> {
     if (this.disposed) return Promise.resolve(DISPOSED)
     const inflight = this.loadPromise
     if (inflight !== null) return inflight
-    this.publish({ status: 'loading', cards: this.view.cards, error: null })
+    this.publish({ status: 'loading', cards: this.view.cards, types: this.view.types, error: null })
     const load = this.remote.list().then((reply): TaskBoardActionResult => {
       if (this.disposed) return DISPOSED
       if (!reply.ok) {
         this.publish({
           status: 'error',
           cards: this.view.cards,
+          types: this.view.types,
           error: reply.error.message,
         })
         return carrierFailure(reply.error)
@@ -181,13 +196,14 @@ export class TaskBoardController implements HostObservable<TaskBoardView> {
       this.publish({
         status: 'ready',
         cards: Object.freeze([...reply.value.cards].sort(compareCards)),
+        types: this.view.types,
         error: null,
       })
       return OK
     }, (cause: unknown): TaskBoardActionResult => {
       if (this.disposed) return DISPOSED
       const message = cause instanceof Error ? cause.message : String(cause)
-      this.publish({ status: 'error', cards: this.view.cards, error: message })
+      this.publish({ status: 'error', cards: this.view.cards, types: this.view.types, error: message })
       return { ok: false, error: { code: 'unreachable', message } }
     })
     this.loadPromise = load
@@ -195,6 +211,23 @@ export class TaskBoardController implements HostObservable<TaskBoardView> {
       if (this.loadPromise === load) this.loadPromise = null
     })
     return load
+  }
+
+  /**
+   * Load the registered task kinds once. The roster is fixed at boot, so a
+   * successful load is cached and never refetched.
+   * @returns the settled load result.
+   */
+  listTypes(): Promise<TaskBoardActionResult> {
+    if (this.disposed) return Promise.resolve(DISPOSED)
+    if (this.typesLoaded) return Promise.resolve(OK)
+    return this.remote.types().then((reply): TaskBoardActionResult => {
+      if (this.disposed) return DISPOSED
+      if (!reply.ok) return carrierFailure(reply.error)
+      this.typesLoaded = true
+      this.publish({ ...this.view, types: Object.freeze(reply.value.types) })
+      return OK
+    }, (cause: unknown) => this.unreachable(cause))
   }
 
   /**
@@ -245,13 +278,22 @@ export class TaskBoardController implements HostObservable<TaskBoardView> {
   }
 
   /**
+   * Run one card: create an agent for its task kind and deliver the prompt.
+   * @param request - target and observed revision.
+   * @returns the settled action result.
+   */
+  run(request: RunTaskRequest): Promise<TaskBoardActionResult> {
+    return this.mutate(() => this.remote.run(request))
+  }
+
+  /**
    * Remove one card.
    * @param request - target and observed revision.
    * @returns the settled action result.
    */
   remove(request: DeleteTaskRequest): Promise<TaskBoardActionResult> {
     if (this.disposed) return Promise.resolve(DISPOSED)
-    return this.remote.remove(request).then((reply): TaskBoardActionResult => {
+    return this.remote.delete(request).then((reply): TaskBoardActionResult => {
       if (this.disposed) return DISPOSED
       if (!reply.ok) return carrierFailure(reply.error)
       if (!reply.value.ok) return this.reconcile(reply.value.error)
@@ -273,7 +315,7 @@ export class TaskBoardController implements HostObservable<TaskBoardView> {
    */
   private mutate(
     call: () => Promise<RemoteResult<
-      CreateTaskResult | EditTaskResult | MoveTaskResult
+      CreateTaskResult | EditTaskResult | MoveTaskResult | RunTaskResult
     >>,
   ): Promise<TaskBoardActionResult> {
     if (this.disposed) return Promise.resolve(DISPOSED)

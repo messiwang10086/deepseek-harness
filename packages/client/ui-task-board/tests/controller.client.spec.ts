@@ -36,10 +36,12 @@ const broken = (code = 'unreachable', message = 'host is gone') =>
 function remote(overrides: Partial<TaskBoardRemote> = {}): TaskBoardRemote {
   return {
     list: vi.fn().mockResolvedValue({ ok: true, value: { cards: [] } }),
+    types: vi.fn().mockResolvedValue({ ok: true, value: { types: [] } }),
     create: vi.fn().mockResolvedValue(carried(card())),
     edit: vi.fn().mockResolvedValue(carried(card())),
     move: vi.fn().mockResolvedValue(carried(card())),
-    remove: vi.fn().mockResolvedValue(carried({ absent: true })),
+    run: vi.fn().mockResolvedValue(carried(card())),
+    delete: vi.fn().mockResolvedValue(carried({ absent: true })),
     ...overrides,
   }
 }
@@ -240,7 +242,7 @@ describe('TaskBoardController', () => {
     it('keeps the card when the revision is refused', async () => {
       const controller = new TaskBoardController(remote({
         list: vi.fn().mockResolvedValue({ ok: true, value: { cards: [card()] } }),
-        remove: vi.fn().mockResolvedValue(
+        delete: vi.fn().mockResolvedValue(
           refused({ code: 'revision-conflict', current: card({ revision: 4 }) }),
         ),
       }))
@@ -248,6 +250,31 @@ describe('TaskBoardController', () => {
       expect(await controller.remove({ id: id('c-1'), revision: 1 }))
         .toMatchObject({ ok: false, error: { code: 'revision-conflict' } })
       expect(controller.getSnapshot().cards[0]?.revision).toBe(4)
+    })
+  })
+
+  describe('task kinds', () => {
+    it('loads the kind roster once and caches it', async () => {
+      const types = vi.fn().mockResolvedValue({
+        ok: true, value: { types: [{ id: 'generic', label: '通用', description: 'd' }] },
+      })
+      const controller = new TaskBoardController(remote({ types }))
+      expect(await controller.listTypes()).toEqual({ ok: true })
+      expect(await controller.listTypes()).toEqual({ ok: true })
+      expect(types).toHaveBeenCalledTimes(1)
+      expect(controller.getSnapshot().types.map(type => String(type.id))).toEqual(['generic'])
+    })
+  })
+
+  describe('run', () => {
+    it('forwards the request and folds the committed card into the view', async () => {
+      const run = vi.fn().mockResolvedValue(carried(card({ status: 'running', revision: 2 })))
+      const controller = new TaskBoardController(remote({ run }))
+      await controller.ensure()
+
+      expect(await controller.run({ id: id('c-1'), revision: 1 })).toEqual({ ok: true })
+      expect(run).toHaveBeenCalledWith({ id: 'c-1', revision: 1 })
+      expect(controller.getSnapshot().cards[0]?.status).toBe('running')
     })
   })
 

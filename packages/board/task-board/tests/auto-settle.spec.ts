@@ -17,6 +17,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import Storage from '@deepseek-ai/dsh-storage'
 import * as StorageDomain from '@deepseek-ai/dsh-storage-domain'
 import * as StorageJson from '@deepseek-ai/dsh-storage-json'
+import TaskTypeRegistry from '@deepseek-ai/dsh-task-type'
 import TaskBoardService, { type TaskCard, type TaskStatus } from '../src/index.ts'
 
 interface Harness {
@@ -32,6 +33,13 @@ async function setup(): Promise<Harness> {
     await ctx.plugin(Storage)
     await ctx.plugin(StorageJson, { root })
     await ctx.plugin(StorageDomain, { backend: 'json' })
+    await ctx.plugin(TaskTypeRegistry)
+    // The board injects `agents` but this suite never runs a card, so a stub
+    // that fails loudly if ever reached is enough to satisfy the injection.
+    ctx.provide('agents', { create: async () => { throw new Error('unused agent factory') } })
+    ctx.provide('agentDefaultModel', {
+      currentSelection: () => ({ provider: 'test-provider', model: 'test-model' }),
+    })
     await ctx.plugin(TaskBoardService)
   } catch (error) {
     await ctx.fiber.dispose()
@@ -68,7 +76,7 @@ function announceIdle(ctx: Context, sessionId: string, status: 'idle' | 'running
  * same queue is what orders the read after the settle.
  */
 async function drain(board: TaskBoardService): Promise<readonly TaskCard[]> {
-  await board.remove({ id: 'never-existed' as TaskCard['id'], revision: 1 })
+  await board.delete({ id: 'never-existed' as TaskCard['id'], revision: 1 })
   return (await board.list()).cards
 }
 

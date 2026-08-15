@@ -66,12 +66,24 @@
       config:
         maxNoteBytes: 8192
 
-    # The task board's durable half: cards, columns, and the automatic move an
-    # ending agent run causes. It observes `agent/status` and never holds an
-    # agent, so removing this row removes the board's state and its Remote
+    # The task board's durable half: cards, columns, the run composition that
+    # turns a card into an agent run, and the automatic move an ending agent
+    # run causes. Removing this row removes the board's state and its Remote
     # together while leaving every session untouched.
     - id: task-board
       name: '@deepseek-ai/dsh-task-board'
+
+    # Task-type contract: the registry the board's `run` resolves a card's kind
+    # from, plus the built-in generic type. Each following example row adds one
+    # more kind, so "one plugin = one task kind" is visible in the composition.
+    - id: task-type
+      name: '@deepseek-ai/dsh-task-type'
+
+    - id: task-type-research
+      name: '@deepseek-ai/dsh-task-type-research'
+
+    - id: task-type-implement
+      name: '@deepseek-ai/dsh-task-type-implement'
 
     # Browser Session export: `/export` command plus the shared download dialog.
     - id: session-log-download

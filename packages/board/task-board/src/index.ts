@@ -21,6 +21,12 @@ import { Context, Service } from '@deepseek-ai/cordis'
 // Type-only: brings the `agent/status` event declaration into this program
 // without making the board depend on an agent at runtime.
 import type {} from '@deepseek-ai/dsh-agent'
+// Type-only: brings the `agentDefaultModel` context accessor declaration into
+// this program so `run` can apply the deployment default model.
+import type {} from '@deepseek-ai/dsh-agent-default-model'
+import { SessionId } from '@deepseek-ai/dsh-session'
+import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import { DEFAULT_TASK_TYPE } from '@deepseek-ai/dsh-task-type'
 import type { KvTable } from '@deepseek-ai/dsh-storage-domain'
 import { TypertRemoteService, Remote } from '@deepseek-ai/dsh-typert-protocol'
 import { taskBoardDomainSpec } from './spec.ts'
@@ -35,6 +41,8 @@ import type {
   EditTaskResult,
   MoveTaskRequest,
   MoveTaskResult,
+  RunTaskRequest,
+  RunTaskResult,
   TaskBoardFailure,
   TaskBoardRejected,
   TaskNotFound,
@@ -45,6 +53,7 @@ import type {
   TaskId,
   TaskRunOutcome,
   TaskStatus,
+  TaskTypeSnapshot,
 } from './types.ts'
 
 export type * from './types.ts'
@@ -135,7 +144,7 @@ function resolveDetail(raw: string): string | null | undefined {
  * interleave into a duplicated `order`.
  */
 export class TaskBoardService extends TypertRemoteService {
-  static inject = ['storageDomain']
+  static inject = ['storageDomain', 'taskTypes', 'agents', 'agentDefaultModel']
 
   private table?: KvTable<TaskId, TaskCard>
   private operationTail: Promise<void> = Promise.resolve()
@@ -184,8 +193,22 @@ export class TaskBoardService extends TypertRemoteService {
   }
 
   /**
+   * The registered task kinds, for the client's type picker.
+   * @returns every kind's displayable facts.
+   */
+  @Remote('types')
+  types(): Promise<TaskTypeSnapshot> {
+    const types = this.ctx.taskTypes.list().map(type => ({
+      id: String(type.id),
+      label: type.label,
+      description: type.description,
+    }))
+    return Promise.resolve(Object.freeze({ types: Object.freeze(types) }))
+  }
+
+  /**
    * Create one card at the end of its column.
-   * @param request - title, optional detail, opening column, and session link.
+   * @param request - title, optional detail, opening column, task kind, and session link.
    * @returns the committed card, or an explicit business failure.
    */
   @Remote('create')
@@ -213,6 +236,7 @@ export class TaskBoardService extends TypertRemoteService {
         title,
         ...(detail === null ? {} : { detail }),
         status,
+        type: request.type ?? DEFAULT_TASK_TYPE,
         ...(request.sessionId === undefined ? {} : { sessionId: request.sessionId }),
         order: this.nextOrder(status),
         createdAt: now,
@@ -300,6 +324,88 @@ export class TaskBoardService extends TypertRemoteService {
   }
 
   /**
+   * Run one card: create an agent for the card's task kind, link the card to
+   * that session, move it to `running`, then deliver the kind's prompt. The
+   * existing `agent/status` transition lands it in `review` when the run ends,
+   * so a run is the whole "create → execute → settle" composition the board
+   * used to defer.
+   *
+   * The card is committed BEFORE the first prompt so the agent's idle
+   * announcement (which enqueues a settle behind this operation) always sees
+   * the already-linked card rather than racing the write.
+   * @param request - target and observed revision.
+   * @returns the committed card, or an explicit business failure.
+   */
+  @Remote('run')
+  run(request: RunTaskRequest): Promise<RunTaskResult> {
+    return this.enqueue(async () => {
+      const found = this.locate(request.id, request.revision)
+      if (!found.ok) return found
+      const current = found.value
+      // A card already running has a live agent; running again would orphan it.
+      if (current.status === 'running') {
+        return rejected({ code: 'already-running' })
+      }
+      const typeId = current.type ?? DEFAULT_TASK_TYPE
+      const taskType = this.ctx.taskTypes.resolve(typeId)
+      if (taskType === undefined) {
+        return rejected({ code: 'unknown-type', type: typeId })
+      }
+
+      const sessionId = SessionId(`task-${String(current.id).slice(0, 8)}-${randomUUID()}`)
+      // The deployment default model fills whatever the task kind leaves open,
+      // so the agent's persona variables (`{{model}}`, `{{provider}}`) and the
+      // `{{cwd}}` variable always resolve even for a kind with no options.
+      const selection = this.ctx.agentDefaultModel.currentSelection()
+      const meta = { cwd: process.cwd(), ...(taskType.meta ?? {}) }
+      const agentOptions = {
+        provider: selection.provider,
+        model: selection.model,
+        ...(taskType.agentOptions ?? {}),
+      }
+      let handle
+      try {
+        handle = await this.ctx.agents.create({
+          sessionId,
+          meta,
+          agentOptions,
+          ...(taskType.setup === undefined ? {} : { setup: taskType.setup }),
+        })
+      } catch (error) {
+        return rejected({
+          code: 'run-unavailable',
+          reason: error instanceof Error ? error.message : String(error),
+        })
+      }
+
+      const next: TaskCard = {
+        ...current,
+        type: typeId,
+        sessionId: String(sessionId),
+        status: 'running',
+        updatedAt: Date.now(),
+        revision: current.revision + 1,
+      }
+      const committed = await this.commit(next)
+      handle.agent.send(
+        createUserMessage({
+          source: { kind: 'plugin', plugin: 'task-board' },
+          content: [{
+            type: 'text',
+            text: taskType.buildPrompt({
+              title: current.title,
+              ...(current.detail === undefined ? {} : { detail: current.detail }),
+            }),
+          }],
+        }),
+        'next-turn',
+        true,
+      )
+      return success(committed)
+    })
+  }
+
+  /**
    * Remove one card. The linked session is untouched — the board owns the
    * card, never the conversation.
    *
@@ -309,8 +415,11 @@ export class TaskBoardService extends TypertRemoteService {
    * @param request - target and observed revision.
    * @returns the stable absent postcondition, or a revision conflict.
    */
-  @Remote('remove')
-  remove(request: DeleteTaskRequest): Promise<DeleteTaskResult> {
+  // `delete`, not `remove`: the browser's Remote namespace service owns a
+  // `remove()` of its own for unmounting a method, so a Remote named `remove`
+  // is refused at mount with "conflicts with its namespace service".
+  @Remote('delete')
+  delete(request: DeleteTaskRequest): Promise<DeleteTaskResult> {
     return this.enqueue(async () => {
       const current = this.requireTable().get(request.id)
       if (current === undefined) return success(ABSENT)

@@ -39,6 +39,7 @@ function props(options: {
   const state: ViewState = {
     status: 'ready',
     cards: options.cards ?? [],
+    types: [],
     error: null,
   }
   return {

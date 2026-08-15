@@ -51,6 +51,10 @@ async function bench() {
       calls.push({ method: 'list' })
       return carried({ cards })
     },
+    types: () => {
+      calls.push({ method: 'types' })
+      return carried({ types: [] })
+    },
     create: (request: unknown) => {
       calls.push({ method: 'create', request })
       return carried({ ok: true as const, value: card({ id: id('c-2'), title: 'Made' }) })
@@ -63,8 +67,12 @@ async function bench() {
       calls.push({ method: 'move', request })
       return carried({ ok: true as const, value: card({ status: 'todo', revision: 2 }) })
     },
-    remove: (request: unknown) => {
-      calls.push({ method: 'remove', request })
+    run: (request: unknown) => {
+      calls.push({ method: 'run', request })
+      return carried({ ok: true as const, value: card({ status: 'running', revision: 2 }) })
+    },
+    delete: (request: unknown) => {
+      calls.push({ method: 'delete', request })
       return carried({ ok: true as const, value: { absent: true as const } })
     },
   }
